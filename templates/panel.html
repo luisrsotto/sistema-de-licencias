@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Licencias</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background-color: #f4f6f9; font-size: 0.92rem; }
+        .navbar-brand { font-weight: 700; letter-spacing: 0.3px; }
+        .card { border: none; box-shadow: 0 2px 8px rgba(0,0,0,0.06); border-radius: 10px; }
+        .card-header { font-weight: 600; background-color: #fff; border-bottom: 1px solid #eef0f3; }
+        .badge-licencia {
+            padding: 0.38em 0.7em;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 0.78rem;
+            display: inline-block;
+        }
+        .leyenda-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin-right: 12px;
+            margin-bottom: 4px;
+            font-size: 0.83rem;
+        }
+        .leyenda-color {
+            width: 14px;
+            height: 14px;
+            border-radius: 4px;
+            display: inline-block;
+        }
+        .input-dias { width: 68px; }
+    </style>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
+    <div class="container">
+        <a class="navbar-brand" href="{{ url_for('panel') }}">Sistema de Licencias</a>
+        {% if usuario %}
+        <div class="d-flex align-items-center text-white gap-3">
+            <div class="text-end">
+                <div class="fw-semibold">{{ usuario.nombre_completo }}</div>
+                <small class="text-secondary">
+                    {{ usuario.area_nombre }} | Ciclo anual: <strong>{{ anio_militar_actual }}</strong> (1 Dic - 30 Nov)
+                </small>
+            </div>
+            <span class="badge bg-success fs-6">
+                Anual disp.: {{ mis_saldos.get('LICENCIA ANUAL', {}).get('disponibles', 0) }} d
+            </span>
+            <button type="button" class="btn btn-outline-info btn-sm" data-bs-toggle="modal" data-bs-target="#modalCambiarPassword">
+                Cambiar contraseña
+            </button>
+            <a href="{{ url_for('logout') }}" class="btn btn-outline-light btn-sm">Salir</a>
+        </div>
+        {% endif %}
+    </div>
+</nav>
+
+<div class="container pb-5">
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages if category != "popup_autorizacion" %}
+                <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    {% if not usuario %}
+    <div class="row justify-content-center mt-5">
+        <div class="col-md-5 col-lg-4">
+            <div class="card p-3">
+                <div class="card-body">
+                    <h4 class="card-title text-center mb-3">Sistema de Licencias</h4>
+                    <form method="POST" action="{{ url_for('login') }}">
+                        <div class="mb-3">
+                            <label class="form-label">Usuario</label>
+                            <input type="text" name="username" class="form-control" required autofocus>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Contraseña</label>
+                            <input type="password" name="password" class="form-control" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary w-100">Ingresar</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% else %}
+    <!-- LEYENDA DE CÓDIGOS DE COLOR -->
+    <div class="card mb-3">
+        <div class="card-body py-2 d-flex flex-wrap align-items-center justify-content-between">
+            <div>
+                <strong class="me-2">Códigos de color:</strong>
+                {% for nombre, cfg in tipos_licencia.items() %}
+                <span class="leyenda-item">
+                    <span class="leyenda-color" style="background-color: {{ cfg.color }};"></span>
+                    <span>{{ nombre }}</span>
+                </span>
+                {% endfor %}
+            </div>
+            <div class="text-muted small">
+                Área <strong>{{ usuario.area_nombre }}</strong> (cupo máx. {{ usuario.cupo_maximo }})
+            </div>
+        </div>
+    </div>
+
+    <!-- MIS SALDOS DEL CICLO ANUAL ACTUAL -->
+    <div class="card mb-4">
+        <div class="card-header py-2">
+            Mis Días Disponibles — Ciclo anual {{ anio_militar_actual }} (1 de diciembre al 30 de noviembre)
+        </div>
+        <div class="card-body py-2">
+            <div class="d-flex flex-wrap gap-2">
+                {% for tipo in tipos_con_saldo %}
+                {% set sld = mis_saldos.get(tipo, {'dias_asignados':0, 'dias_usados':0, 'disponibles':0}) %}
+                <span class="badge bg-light text-dark border px-3 py-2">
+                    <strong>{{ tipo }}:</strong>
+                    <span class="text-success fw-bold">{{ sld.disponibles }}</span> disp.
+                    <small class="text-muted">({{ sld.dias_usados }}/{{ sld.dias_asignados }} asig.)</small>
+                </span>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <ul class="nav nav-tabs mb-4" id="mainTabs" role="tablist">
+        <li class="nav-item">
+            <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-solicitar" type="button">
+                Nueva Solicitud y Mis Licencias
+            </button>
+        </li>
+        <li class="nav-item">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-cronograma" type="button">
+                Cronograma del Equipo
+            </button>
+        </li>
+        {% if usuario.rol in ['admin', 'supervisor'] %}
+        <li class="nav-item">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-aprobaciones" type="button">
+                Aprobaciones Pendientes
+                {% if pendientes|length > 0 %}
+                <span class="badge bg-danger ms-1">{{ pendientes|length }}</span>
+                {% endif %}
+            </button>
+        </li>
+        {% endif %}
+        {% if usuario.rol == 'admin' %}
+        <li class="nav-item">
+            <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-admin" type="button">
+                Panel de Administración
+            </button>
+        </li>
+        {% endif %}
+    </ul>
+
+    <div class="tab-content">
+
+        <!-- TAB 1 -->
+        <div class="tab-pane fade show active" id="tab-solicitar">
+            <div class="row g-4">
+                <div class="col-lg-4">
+                    <div class="card">
+                        <div class="card-header">Solicitar Licencia</div>
+                        <div class="card-body">
+                            <form method="POST" action="{{ url_for('solicitar') }}" id="formSolicitud">
+                                <div class="mb-3">
+                                    <label class="form-label">Tipo de Licencia</label>
+                                    <select name="tipo" id="selectTipo" class="form-select" required>
+                                        {% for nombre in tipos_solicitables %}
+                                        <option value="{{ nombre }}">{{ nombre }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+
+                                <div class="row g-2 mb-3">
+                                    <div class="col-6">
+                                        <label class="form-label">Fecha Inicio</label>
+                                        <input type="date" name="fecha_inicio" id="fechaInicio" class="form-control" required>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label">Fecha Fin</label>
+                                        <input type="date" name="fecha_fin" id="fechaFin" class="form-control" required>
+                                    </div>
+                                </div>
+
+                                <div class="alert alert-light border py-2 mb-3" id="resumenDias">
+                                    Días hábiles estimados: <strong id="contadorHabiles">0</strong>
+                                    <div class="small text-muted">Excluye sábados, domingos y feriados.</div>
+                                </div>
+
+                                <div class="alert alert-danger py-2 mb-3 d-none" id="alertaBloqueoPareja"></div>
+                                <div class="alert alert-warning py-2 mb-3 d-none" id="alertaPreviaCompanero"></div>
+
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" value="1" id="checkExterior" name="es_exterior">
+                                    <label class="form-check-label fw-semibold" for="checkExterior">
+                                        Salida al exterior (LICENCIA AL EXTERIOR)
+                                    </label>
+                                </div>
+
+                                <div class="mb-3 d-none" id="grupoPais">
+                                    <label class="form-label">País / Destino</label>
+                                    <input type="text" name="pais_destino" id="inputPais" class="form-control" placeholder="Ej: Argentina, Brasil...">
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label">Observaciones</label>
+                                    <textarea name="observaciones" class="form-control" rows="2" placeholder="Opcional..."></textarea>
+                                </div>
+
+                                <button type="submit" id="btnEnviarSolicitud" class="btn btn-primary w-100">Enviar Solicitud</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-lg-8">
+                    <div class="card">
+                        <div class="card-header">Mis Solicitudes</div>
+                        <div class="card-body p-0">
+                            <div class="table-responsive">
+                                <table class="table table-hover align-middle mb-0">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Año Mil.</th>
+                                            <th>Tipo</th>
+                                            <th>Desde</th>
+                                            <th>Hasta</th>
+                                            <th>Días Háb.</th>
+                                            <th>Exterior</th>
+                                            <th>Estado</th>
+                                            <th>Acción</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for s in mis_solicitudes %}
+                                        {% set cfg = tipos_licencia.get(s.tipo, {'bg':'#eee','text':'#333'}) %}
+                                        <tr>
+                                            <td><small><code>{{ s.anio_militar }}</code></small></td>
+                                            <td>
+                                                <span class="badge-licencia" style="background:{{ cfg.bg }}; color:{{ cfg.text }};">
+                                                    {{ s.tipo }}
+                                                </span>
+                                            </td>
+                                            <td>{{ s.fecha_inicio }}</td>
+                                            <td>{{ s.fecha_fin }}</td>
+                                            <td><strong>{{ s.dias_habiles }}</strong></td>
+                                            <td>
+                                                {% if s.es_exterior %}
+                                                <span class="badge bg-info text-dark">Sí ({{ s.pais_destino }})</span>
+                                                {% else %}
+                                                <span class="text-muted">No</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if s.estado == 'Aprobada' %}
+                                                    <span class="badge bg-success">Aprobada</span>
+                                                {% elif s.estado == 'Pendiente' %}
+                                                    <span class="badge bg-warning text-dark">Pendiente</span>
+                                                {% elif s.estado == 'Rechazada' %}
+                                                    <span class="badge bg-danger">Rechazada</span>
+                                                    {% if s.motivo_rechazo %}
+                                                    <div class="small text-danger">{{ s.motivo_rechazo }}</div>
+                                                    {% endif %}
+                                                {% else %}
+                                                    <span class="badge bg-secondary">Cancelada</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                <div class="d-flex gap-1">
+                                                    {% if s.estado == 'Pendiente' %}
+                                                    <form method="POST" action="{{ url_for('cancelar_solicitud', sol_id=s.id) }}">
+                                                        <button type="submit" class="btn btn-outline-warning btn-sm">Cancelar</button>
+                                                    </form>
+                                                    {% endif %}
+                                                    <form method="POST" action="{{ url_for('borrar_solicitud', sol_id=s.id) }}" onsubmit="return confirm('¿Borrar este registro de tus solicitudes?');">
+                                                        <button type="submit" class="btn btn-outline-danger btn-sm">Borrar</button>
+                                                    </form>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                        {% else %}
+                                        <tr>
+                                            <td colspan="8" class="text-center text-muted py-4">No tenés solicitudes registradas.</td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 2 -->
+        <div class="tab-pane fade" id="tab-cronograma">
+            <div class="card">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span>Cronograma de Licencias por Área</span>
+                    <form method="GET" action="{{ url_for('panel') }}" class="d-flex gap-2">
+                        <input type="month" name="mes" value="{{ mes_filtro }}" class="form-control form-control-sm">
+                        <select name="area_id" class="form-select form-select-sm">
+                            <option value="">Todas las áreas</option>
+                            {% for a in areas %}
+                            <option value="{{ a.id }}" {% if area_filtro == a.id|string %}selected{% endif %}>
+                                {{ a.nombre }} (Cupo: {{ a.cupo_maximo }})
+                            </option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="btn btn-sm btn-primary">Filtrar</button>
+                    </form>
+                </div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-bordered align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Área</th>
+                                    <th>Funcionario</th>
+                                    <th>Tipo</th>
+                                    <th>Inicio</th>
+                                    <th>Fin</th>
+                                    <th>Días Hábiles</th>
+                                    <th>Exterior</th>
+                                    <th>Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for c in cronograma %}
+                                {% set cfg = tipos_licencia.get(c.tipo, {'bg':'#eee','text':'#333'}) %}
+                                <tr>
+                                    <td><strong>{{ c.area_nombre }}</strong></td>
+                                    <td>{{ c.nombre_completo }}</td>
+                                    <td>
+                                        <span class="badge-licencia" style="background:{{ cfg.bg }}; color:{{ cfg.text }};">
+                                            {{ c.tipo }}
+                                        </span>
+                                    </td>
+                                    <td>{{ c.fecha_inicio }}</td>
+                                    <td>{{ c.fecha_fin }}</td>
+                                    <td>{{ c.dias_habiles }}</td>
+                                    <td>{{ c.pais_destino if c.es_exterior else '-' }}</td>
+                                    <td>
+                                        {% if c.estado == 'Aprobada' %}
+                                        <span class="badge bg-success">Aprobada</span>
+                                        {% else %}
+                                        <span class="badge bg-warning text-dark">Pendiente</span>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                                {% else %}
+                                <tr>
+                                    <td colspan="8" class="text-center text-muted py-4">
+                                        No hay licencias para el período y filtro seleccionados.
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 3 -->
+        {% if usuario.rol in ['admin', 'supervisor'] %}
+        <div class="tab-pane fade" id="tab-aprobaciones">
+            <div class="card">
+                <div class="card-header">Solicitudes Pendientes de Resolución</div>
+                <div class="card-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Funcionario</th>
+                                    <th>Área (Cupo)</th>
+                                    <th>Año Mil.</th>
+                                    <th>Tipo</th>
+                                    <th>Fechas</th>
+                                    <th>Días Háb.</th>
+                                    <th>Exterior</th>
+                                    <th>Obs.</th>
+                                    <th>Resolución</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for p in pendientes %}
+                                {% set cfg = tipos_licencia.get(p.tipo, {'bg':'#eee','text':'#333'}) %}
+                                <tr>
+                                    <td><strong>{{ p.nombre_completo }}</strong></td>
+                                    <td>{{ p.area_nombre }} (máx. {{ p.cupo_maximo }})</td>
+                                    <td><code>{{ p.anio_militar }}</code></td>
+                                    <td>
+                                        <span class="badge-licencia" style="background:{{ cfg.bg }}; color:{{ cfg.text }};">
+                                            {{ p.tipo }}
+                                        </span>
+                                    </td>
+                                    <td>{{ p.fecha_inicio }} al {{ p.fecha_fin }}</td>
+                                    <td><strong>{{ p.dias_habiles }}</strong></td>
+                                    <td>
+                                        {% if p.es_exterior %}
+                                        <span class="badge bg-primary">Exterior: {{ p.pais_destino }}</span>
+                                        {% else %}
+                                        No
+                                        {% endif %}
+                                    </td>
+                                    <td><small>{{ p.observaciones or '-' }}</small></td>
+                                    <td>
+                                        <div class="d-flex gap-1">
+                                            <form method="POST" action="{{ url_for('gestionar_solicitud', sol_id=p.id) }}">
+                                                <input type="hidden" name="accion" value="aprobar">
+                                                <button type="submit" class="btn btn-success btn-sm">Aprobar</button>
+                                            </form>
+                                            <form method="POST" action="{{ url_for('gestionar_solicitud', sol_id=p.id) }}" class="d-flex gap-1">
+                                                <input type="hidden" name="accion" value="rechazar">
+                                                <input type="text" name="motivo_rechazo" class="form-control form-control-sm" placeholder="Motivo..." style="width: 110px;">
+                                                <button type="submit" class="btn btn-danger btn-sm">Rechazar</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                {% else %}
+                                <tr>
+                                    <td colspan="9" class="text-center text-muted py-4">No hay solicitudes pendientes.</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- TAB 4 -->
+        {% if usuario.rol == 'admin' %}
+        <div class="tab-pane fade" id="tab-admin">
+            <div class="row g-4">
+
+                <div class="col-md-6">
+                    <div class="card h-100">
+                        <div class="card-header">Áreas y Cupos Simultáneos</div>
+                        <div class="card-body">
+                            <form method="POST" action="{{ url_for('admin_area') }}" class="row g-2 mb-3">
+                                <input type="hidden" name="accion" value="crear">
+                                <div class="col-7">
+                                    <input type="text" name="nombre" class="form-control form-control-sm" placeholder="Nombre nueva área" required>
+                                </div>
+                                <div class="col-3">
+                                    <input type="number" name="cupo_maximo" class="form-control form-control-sm" value="1" min="1" required>
+                                </div>
+                                <div class="col-2">
+                                    <button type="submit" class="btn btn-primary btn-sm w-100">Crear</button>
+                                </div>
+                            </form>
+
+                            <table class="table table-sm align-middle">
+                                <thead>
+                                    <tr>
+                                        <th>Área</th>
+                                        <th>Cupo Máximo</th>
+                                        <th>Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for a in areas %}
+                                    <tr>
+                                        <form method="POST" action="{{ url_for('admin_area') }}" id="form-area-{{ a.id }}">
+                                            <input type="hidden" name="accion" value="guardar">
+                                            <input type="hidden" name="area_id" value="{{ a.id }}">
+                                        </form>
+                                        <td>{{ a.nombre }}</td>
+                                        <td style="width: 100px;">
+                                            <input type="number" name="cupo_maximo" form="form-area-{{ a.id }}" value="{{ a.cupo_maximo }}" min="1" class="form-control form-control-sm">
+                                        </td>
+                                        <td style="width: 120px;">
+                                            <div class="d-flex gap-1">
+                                                <button type="submit" form="form-area-{{ a.id }}" class="btn btn-outline-success btn-sm">OK</button>
+                                                <form method="POST" action="{{ url_for('admin_area') }}" onsubmit="return confirm('¿Borrar el área {{ a.nombre }}?');">
+                                                    <input type="hidden" name="accion" value="eliminar">
+                                                    <input type="hidden" name="area_id" value="{{ a.id }}">
+                                                    <button type="submit" class="btn btn-outline-danger btn-sm">Borrar</button>
+                                                </form>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-md-6">
+                    <div class="card h-100">
+                        <div class="card-header">Calendario de Feriados</div>
+                        <div class="card-body">
+                            <form method="POST" action="{{ url_for('admin_feriado') }}" class="row g-2 mb-3">
+                                <input type="hidden" name="accion" value="agregar">
+                                <div class="col-4">
+                                    <input type="date" name="fecha" class="form-control form-control-sm" required>
+                                </div>
+                                <div class="col-6">
+                                    <input type="text" name="descripcion" class="form-control form-control-sm" placeholder="Descripción del feriado" required>
+                                </div>
+                                <div class="col-2">
+                                    <button type="submit" class="btn btn-primary btn-sm w-100">Agregar</button>
+                                </div>
+                            </form>
+
+                            <div style="max-height: 240px; overflow-y: auto;">
+                                <table class="table table-sm align-middle">
+                                    <thead>
+                                        <tr>
+                                            <th>Fecha</th>
+                                            <th>Descripción</th>
+                                            <th></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for f in feriados %}
+                                        <tr>
+                                            <td><code>{{ f.fecha }}</code></td>
+                                            <td>{{ f.descripcion }}</td>
+                                            <td class="text-end">
+                                                <form method="POST" action="{{ url_for('admin_feriado') }}">
+                                                    <input type="hidden" name="accion" value="eliminar">
+                                                    <input type="hidden" name="feriado_id" value="{{ f.id }}">
+                                                    <button type="submit" class="btn btn-outline-danger btn-sm py-0">X</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- CARGA ANUAL POR TIPO DE LICENCIA Y CICLO ANUAL -->
+                <div class="col-12">
+                    <div class="card">
+                        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div>
+                                Asignación Anual de Días por Tipo de Licencia
+                                <small class="text-muted ms-2">(Ciclo anual: 1 de diciembre al 30 de noviembre)</small>
+                            </div>
+                            <form method="GET" action="{{ url_for('panel') }}" class="d-flex align-items-center gap-2">
+                                <label class="form-label mb-0 small fw-semibold">Ciclo anual:</label>
+                                <select name="anio_militar" class="form-select form-select-sm" style="width: 140px;" onchange="this.form.submit()">
+                                    {% for am in anios_militares %}
+                                    <option value="{{ am }}" {% if am == anio_admin %}selected{% endif %}>{{ am }}</option>
+                                    {% endfor %}
+                                </select>
+                            </form>
+                        </div>
+
+                        <div class="card-body">
+                            <form method="POST" action="{{ url_for('admin_usuario') }}" class="row g-2 mb-4 pb-3 border-bottom">
+                                <input type="hidden" name="accion" value="crear">
+                                <input type="hidden" name="anio_militar" value="{{ anio_admin }}">
+                                <div class="col-md-2">
+                                    <input type="text" name="username" class="form-control form-control-sm" placeholder="Usuario" required>
+                                </div>
+                                <div class="col-md-3">
+                                    <input type="text" name="nombre_completo" class="form-control form-control-sm" placeholder="Nombre completo" required>
+                                </div>
+                                <div class="col-md-2">
+                                    <input type="text" name="password" class="form-control form-control-sm" placeholder="Clave (def: 1234)">
+                                </div>
+                                <div class="col-md-2">
+                                    <select name="area_id" class="form-select form-select-sm" required>
+                                        {% for a in areas %}
+                                        <option value="{{ a.id }}">{{ a.nombre }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-md-1">
+                                    <select name="rol" class="form-select form-select-sm">
+                                        <option value="usuario">Usuario</option>
+                                        <option value="supervisor">Supervisor</option>
+                                        <option value="admin">Admin</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-1">
+                                    <input type="number" name="dias_anual" class="form-control form-control-sm" value="20" min="0" title="Días Licencia Anual">
+                                </div>
+                                <div class="col-md-1">
+                                    <button type="submit" class="btn btn-success btn-sm w-100">Alta</button>
+                                </div>
+                            </form>
+
+                            <div class="table-responsive">
+                                <table class="table table-sm table-bordered table-hover align-middle">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Funcionario</th>
+                                            <th>Área</th>
+                                            <th>Rol</th>
+                                            {% for tipo in tipos_con_saldo %}
+                                            <th class="text-center" title="Días asignados en {{ anio_admin }}">
+                                                {{ tipo }}<br><small class="text-muted fw-normal">(disp/asig)</small>
+                                            </th>
+                                            {% endfor %}
+                                            <th>Nueva Clave</th>
+                                            <th>Estado</th>
+                                            <th>Acciones</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for u in todos_usuarios %}
+                                        {% set u_saldos = saldos_matriz.get(u.id, {}) %}
+                                        <tr class="{% if not u.activo %}table-secondary text-muted{% endif %}">
+                                            <form method="POST" action="{{ url_for('admin_usuario') }}" id="form-u-{{ u.id }}">
+                                                <input type="hidden" name="accion" value="actualizar">
+                                                <input type="hidden" name="user_id" value="{{ u.id }}">
+                                                <input type="hidden" name="anio_militar" value="{{ anio_admin }}">
+                                            </form>
+                                            <td>
+                                                <div class="fw-semibold">{{ u.nombre_completo }}</div>
+                                                <small class="text-muted"><code>{{ u.username }}</code></small>
+                                            </td>
+                                            <td>
+                                                <select name="area_id" form="form-u-{{ u.id }}" class="form-select form-select-sm">
+                                                    {% for a in areas %}
+                                                    <option value="{{ a.id }}" {% if a.id == u.area_id %}selected{% endif %}>{{ a.nombre }}</option>
+                                                    {% endfor %}
+                                                </select>
+                                            </td>
+                                            <td>
+                                                <select name="rol" form="form-u-{{ u.id }}" class="form-select form-select-sm">
+                                                    <option value="usuario" {% if u.rol == 'usuario' %}selected{% endif %}>usuario</option>
+                                                    <option value="supervisor" {% if u.rol == 'supervisor' %}selected{% endif %}>supervisor</option>
+                                                    <option value="admin" {% if u.rol == 'admin' %}selected{% endif %}>admin</option>
+                                                </select>
+                                            </td>
+
+                                            {% for tipo in tipos_con_saldo %}
+                                            {% set s_item = u_saldos.get(tipo, {'dias_asignados':0, 'dias_usados':0, 'disponibles':0}) %}
+                                            <td class="text-center">
+                                                <input type="number"
+                                                       name="dias_{{ tipo }}"
+                                                       form="form-u-{{ u.id }}"
+                                                       value="{{ s_item.dias_asignados }}"
+                                                       min="{{ s_item.dias_usados }}"
+                                                       class="form-control form-control-sm input-dias mx-auto text-center"
+                                                       title="Usados: {{ s_item.dias_usados }} | Disponibles: {{ s_item.disponibles }}">
+                                                <small class="text-muted">disp: <strong>{{ s_item.disponibles }}</strong></small>
+                                            </td>
+                                            {% endfor %}
+
+                                            <td style="width: 115px;">
+                                                <input type="text" name="nueva_password" form="form-u-{{ u.id }}" placeholder="Nueva clave..." class="form-control form-control-sm">
+                                            </td>
+                                            <td>
+                                                {% if u.activo %}
+                                                <span class="badge bg-success">Activo</span>
+                                                {% else %}
+                                                <span class="badge bg-secondary">Inactivo</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                <div class="d-flex gap-1">
+                                                    <button type="submit" form="form-u-{{ u.id }}" class="btn btn-outline-primary btn-sm">Guardar</button>
+
+                                                    {% if u.id != usuario.id %}
+                                                        {% if u.activo %}
+                                                        <form method="POST" action="{{ url_for('admin_usuario') }}">
+                                                            <input type="hidden" name="accion" value="desactivar">
+                                                            <input type="hidden" name="user_id" value="{{ u.id }}">
+                                                            <input type="hidden" name="anio_militar" value="{{ anio_admin }}">
+                                                            <button type="submit" class="btn btn-outline-warning btn-sm">Desactivar</button>
+                                                        </form>
+                                                        {% else %}
+                                                        <form method="POST" action="{{ url_for('admin_usuario') }}">
+                                                            <input type="hidden" name="accion" value="reactivar">
+                                                            <input type="hidden" name="user_id" value="{{ u.id }}">
+                                                            <input type="hidden" name="anio_militar" value="{{ anio_admin }}">
+                                                            <button type="submit" class="btn btn-outline-success btn-sm">Activar</button>
+                                                        </form>
+                                                        {% endif %}
+
+                                                        <form method="POST" action="{{ url_for('admin_usuario') }}" onsubmit="return confirm('¿Eliminar definitivamente a {{ u.username }}?');">
+                                                            <input type="hidden" name="accion" value="eliminar">
+                                                            <input type="hidden" name="user_id" value="{{ u.id }}">
+                                                            <input type="hidden" name="anio_militar" value="{{ anio_admin }}">
+                                                            <button type="submit" class="btn btn-outline-danger btn-sm">Eliminar</button>
+                                                        </form>
+                                                    {% endif %}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+        {% endif %}
+
+    </div>
+    {% endif %}
+</div>
+
+{% if usuario %}
+<!-- MODAL CAMBIAR CONTRASEÑA PROPIA -->
+<div class="modal fade" id="modalCambiarPassword" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form method="POST" action="{{ url_for('cambiar_password') }}">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Cambiar mi contraseña</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label">Contraseña actual</label>
+                        <input type="password" name="clave_actual" class="form-control" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Nueva contraseña</label>
+                        <input type="password" name="clave_nueva" class="form-control" minlength="4" required>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label">Confirmar nueva contraseña</label>
+                        <input type="password" name="clave_confirmar" class="form-control" minlength="4" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary">Guardar contraseña</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL DE AVISO / BLOQUEO POR SUPERPOSICIÓN EN EL MISMO ÁREA -->
+<div class="modal fade" id="modalAvisoSuperposicion" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-2" id="modalContentAviso">
+            <div class="modal-header" id="modalHeaderAviso">
+                <h5 class="modal-title fw-bold" id="modalTituloAviso">AVISO</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="fw-bold fs-6 text-uppercase mb-2" id="textoPrincipalAviso"></p>
+                <ul class="small text-muted mb-0" id="detalleFechasAviso"></ul>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" id="btnCerrarModalAviso">Cerrar</button>
+                <button type="button" class="btn btn-warning fw-semibold" id="btnConfirmarConAviso">
+                    Continuar y Enviar Igual
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+{% if usuario %}
+<script>
+    const FERIADOS = new Set([
+        {% for f in feriados %}"{{ f.fecha }}",{% endfor %}
+    ]);
+
+    const formSolicitud = document.getElementById("formSolicitud");
+    const fechaInicio = document.getElementById("fechaInicio");
+    const fechaFin = document.getElementById("fechaFin");
+    const contadorHabiles = document.getElementById("contadorHabiles");
+    const alertaBloqueoPareja = document.getElementById("alertaBloqueoPareja");
+    const alertaPreviaCompanero = document.getElementById("alertaPreviaCompanero");
+    const btnEnviarSolicitud = document.getElementById("btnEnviarSolicitud");
+    const selectTipo = document.getElementById("selectTipo");
+    const checkExterior = document.getElementById("checkExterior");
+    const grupoPais = document.getElementById("grupoPais");
+    const inputPais = document.getElementById("inputPais");
+
+    const modalEl = document.getElementById("modalAvisoSuperposicion");
+    const modalAviso = new bootstrap.Modal(modalEl);
+    const modalContentAviso = document.getElementById("modalContentAviso");
+    const modalHeaderAviso = document.getElementById("modalHeaderAviso");
+    const modalTituloAviso = document.getElementById("modalTituloAviso");
+    const textoPrincipalAviso = document.getElementById("textoPrincipalAviso");
+    const detalleFechasAviso = document.getElementById("detalleFechasAviso");
+    const btnConfirmarConAviso = document.getElementById("btnConfirmarConAviso");
+
+    let envioConfirmado = false;
+
+    async function verificarSuperposicionEnVivo() {
+        alertaBloqueoPareja.classList.add("d-none");
+        alertaBloqueoPareja.innerHTML = "";
+        alertaPreviaCompanero.classList.add("d-none");
+        alertaPreviaCompanero.innerHTML = "";
+        btnEnviarSolicitud.disabled = false;
+
+        if (!fechaInicio.value || !fechaFin.value || fechaFin.value < fechaInicio.value) {
+            return { bloqueado: false, bloqueantes: [], companeros: [] };
+        }
+
+        try {
+            const resp = await fetch(
+                `{{ url_for('api_verificar_superposicion') }}?fecha_inicio=${encodeURIComponent(fechaInicio.value)}&fecha_fin=${encodeURIComponent(fechaFin.value)}`
+            );
+            const data = await resp.json();
+
+            if (data.bloqueado && data.bloqueantes.length > 0) {
+                const nombresBloq = [...new Set(data.bloqueantes.map(b => b.nombre_completo))];
+                const msgBloq = `NO PUEDE SOLICITAR ESE DÍA PORQUE ${nombresBloq.join(", ")} YA SE PIDIÓ ESE DÍA`;
+                alertaBloqueoPareja.innerHTML = `<strong>${msgBloq}</strong>`;
+                alertaBloqueoPareja.classList.remove("d-none");
+                btnEnviarSolicitud.disabled = true;
+            } else if (data.hay_superposicion && data.companeros.length > 0) {
+                const nombresUnicos = [...new Set(data.companeros.map(c => c.nombre_completo))];
+                const textoAviso = `TENGA PRESENTE QUE EL FUNCIONARIO ${nombresUnicos.join(", ")} YA PIDIO EL DIA QUE USTED SOLICITA`;
+                alertaPreviaCompanero.innerHTML = `<strong>${textoAviso}</strong>`;
+                alertaPreviaCompanero.classList.remove("d-none");
+            }
+
+            return data;
+        } catch (err) {
+            return { bloqueado: false, bloqueantes: [], companeros: [] };
+        }
+    }
+
+    function recalcularDias() {
+        envioConfirmado = false;
+        if (!fechaInicio.value || !fechaFin.value) {
+            contadorHabiles.textContent = "0";
+            alertaBloqueoPareja.classList.add("d-none");
+            alertaPreviaCompanero.classList.add("d-none");
+            btnEnviarSolicitud.disabled = false;
+            return;
+        }
+        const ini = new Date(fechaInicio.value + "T00:00:00");
+        const fin = new Date(fechaFin.value + "T00:00:00");
+        if (fin < ini) {
+            contadorHabiles.textContent = "Rango inválido";
+            alertaBloqueoPareja.classList.add("d-none");
+            alertaPreviaCompanero.classList.add("d-none");
+            btnEnviarSolicitud.disabled = false;
+            return;
+        }
+        let habiles = 0;
+        let cur = new Date(ini);
+        while (cur <= fin) {
+            const dow = cur.getDay();
+            const iso = cur.toISOString().slice(0, 10);
+            if (dow !== 0 && dow !== 6 && !FERIADOS.has(iso)) {
+                habiles++;
+            }
+            cur.setDate(cur.getDate() + 1);
+        }
+        contadorHabiles.textContent = habiles;
+        verificarSuperposicionEnVivo();
+    }
+
+    formSolicitud.addEventListener("submit", async function (e) {
+        if (envioConfirmado) {
+            return;
+        }
+        e.preventDefault();
+        const data = await verificarSuperposicionEnVivo();
+
+        if (data.bloqueado && data.bloqueantes.length > 0) {
+            const nombresBloq = [...new Set(data.bloqueantes.map(b => b.nombre_completo))];
+            modalContentAviso.className = "modal-content border-danger border-2";
+            modalHeaderAviso.className = "modal-header bg-danger text-white";
+            modalTituloAviso.textContent = "SOLICITUD NO PERMITIDA";
+            textoPrincipalAviso.textContent =
+                `NO PUEDE SOLICITAR ESE DÍA PORQUE ${nombresBloq.join(", ")} YA SE PIDIÓ ESE DÍA`;
+            detalleFechasAviso.innerHTML = data.bloqueantes.map(b =>
+                `<li><strong>${b.nombre_completo}</strong>: ${b.fecha_inicio} al ${b.fecha_fin} (${b.tipo} - ${b.estado})</li>`
+            ).join("");
+            btnConfirmarConAviso.classList.add("d-none");
+            modalAviso.show();
+            return;
+        }
+
+        if (data.hay_superposicion && data.companeros.length > 0) {
+            const nombresUnicos = [...new Set(data.companeros.map(c => c.nombre_completo))];
+            modalContentAviso.className = "modal-content border-warning border-2";
+            modalHeaderAviso.className = "modal-header bg-warning text-dark";
+            modalTituloAviso.textContent = "AVISO DE COINCIDENCIA EN EL ÁREA";
+            textoPrincipalAviso.textContent =
+                `TENGA PRESENTE QUE EL FUNCIONARIO ${nombresUnicos.join(", ")} YA PIDIO EL DIA QUE USTED SOLICITA`;
+            detalleFechasAviso.innerHTML = data.companeros.map(c =>
+                `<li><strong>${c.nombre_completo}</strong>: ${c.fecha_inicio} al ${c.fecha_fin} (${c.tipo} - ${c.estado})</li>`
+            ).join("");
+            btnConfirmarConAviso.classList.remove("d-none");
+            modalAviso.show();
+        } else {
+            envioConfirmado = true;
+            formSolicitud.submit();
+        }
+    });
+
+    btnConfirmarConAviso.addEventListener("click", function () {
+        envioConfirmado = true;
+        modalAviso.hide();
+        formSolicitud.submit();
+    });
+
+    function actualizarVisibilidadExterior() {
+        if (selectTipo.value === "LICENCIA AL EXTERIOR") {
+            checkExterior.checked = true;
+        }
+        if (checkExterior.checked) {
+            grupoPais.classList.remove("d-none");
+            inputPais.required = true;
+        } else {
+            grupoPais.classList.add("d-none");
+            inputPais.required = false;
+        }
+    }
+
+    fechaInicio.addEventListener("change", recalcularDias);
+    fechaFin.addEventListener("change", recalcularDias);
+    selectTipo.addEventListener("change", actualizarVisibilidadExterior);
+    checkExterior.addEventListener("change", actualizarVisibilidadExterior);
+</script>
+{% endif %}
+{% with popups = get_flashed_messages(category_filter=["popup_autorizacion"]) %}
+{% if popups %}
+<!-- MODAL: SOLICITUD CON POCA ANTICIPACIÓN -->
+<div class="modal fade" id="modalPocaAnticipacion" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-warning border-2">
+            <div class="modal-header bg-warning text-dark">
+                <h5 class="modal-title fw-bold">SOLICITUD SUJETA A AUTORIZACIÓN</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                {% for m in popups %}<p class="fw-semibold mb-0">{{ m }}</p>{% endfor %}
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-warning fw-semibold" data-bs-dismiss="modal">Entendido</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        new bootstrap.Modal(document.getElementById("modalPocaAnticipacion")).show();
+    });
+</script>
+{% endif %}
+{% endwith %}
+</body>
+</html>

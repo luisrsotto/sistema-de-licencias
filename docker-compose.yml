@@ -1,0 +1,20 @@
+services:
+  licencias:
+    build: .
+    image: licencias-web:latest
+    container_name: licencias-web
+    restart: unless-stopped
+    ports:
+      - "2026:2026"
+    environment:
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
+      - TZ=America/Montevideo
+      - NOTIFY_TO=${NOTIFY_TO:-admin@example.invalid}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-25}
+      - SMTP_SECURITY=${SMTP_SECURITY:-none}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-licencias@example.invalid}
+    volumes:
+      - ./data:/data
